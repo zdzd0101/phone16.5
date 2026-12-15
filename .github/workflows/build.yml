@@ -15,9 +15,16 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+          GH_TOKEN: ${{ github.token }}
         run: |
-          brew install make ldid
+          brew install make
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.local/bin"
+          LDID_URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/ProcursusTeam/ldid/releases/latest | python3 -c "import sys,json; assets=json.load(sys.stdin).get('assets',[]); ok=[a['browser_download_url'] for a in assets if ('macos' in a['name'].lower() or 'darwin' in a['name'].lower()) and not a['name'].lower().endswith(('.sha256','.txt','.dsym','.zip','.tar.gz'))]; x64=[u for u in ok if 'x86_64' in u.lower() or 'amd64' in u.lower()]; uni=[u for u in ok if 'arm64' not in u.lower()]; print((x64 or uni or [''])[0])")
+          test -n "$LDID_URL"
+          curl -fSL "$LDID_URL" -o "$HOME/.local/bin/ldid"
+          chmod +x "$HOME/.local/bin/ldid"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Setup RootHide Theos & iOS 16.5 SDK
         run: |
