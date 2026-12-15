@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
+#import <stdlib.h>
 
 @interface __NSURLSessionLocal : NSURLSession
 @end
@@ -13,6 +14,117 @@ static NSString * const kHighVersionPolyfillsJS =
     @"(function(){"
     @"if(window.__s165Poly)return;window.__s165Poly=1;"
     @"function def(obj,key,val){try{if(obj&&!(key in obj)){Object.defineProperty(obj,key,{configurable:true,writable:true,value:val});}}catch(e){}}"
+    // 0. RegExp Lookbehind runtime engine (__s165Re) + RegExp constructor fallback
+    @"try{"
+    @"var OrigRegExp=window.RegExp;"
+    @"function parseLeadingLB(pat){"
+    @"  if(pat.indexOf('(?<=')!==0&&pat.indexOf('(?<!')!==0)return null;"
+    @"  var neg=pat.charAt(3)==='!',depth=1,inC=false,i=4;"
+    @"  for(;i<pat.length;i++){"
+    @"    var c=pat.charAt(i);"
+    @"    if(c==='\\\\'){i++;continue;}"
+    @"    if(c==='['){inC=true;continue;}"
+    @"    if(c===']'){inC=false;continue;}"
+    @"    if(!inC){if(c==='(')depth++;else if(c===')'){depth--;if(depth===0)return{neg:neg,lb:pat.slice(4,i),rest:pat.slice(i+1)};}}"
+    @"  }"
+    @"  return null;"
+    @"}"
+    @"function stripAllLB(pat){"
+    @"  var out='',inC=false;"
+    @"  for(var i=0;i<pat.length;i++){"
+    @"    var c=pat.charAt(i);"
+    @"    if(c==='\\\\'){out+=pat.slice(i,i+2);i++;continue;}"
+    @"    if(c==='['){inC=true;out+=c;continue;}"
+    @"    if(c===']'){inC=false;out+=c;continue;}"
+    @"    if(!inC&&c==='('&&pat.charAt(i+1)==='?'&&pat.charAt(i+2)==='<'&&(pat.charAt(i+3)==='='||pat.charAt(i+3)==='!')){"
+    @"      var d=1,ic=false,j=i+4;"
+    @"      for(;j<pat.length;j++){"
+    @"        var cj=pat.charAt(j);"
+    @"        if(cj==='\\\\'){j++;continue;}"
+    @"        if(cj==='['){ic=true;continue;}"
+    @"        if(cj===']'){ic=false;continue;}"
+    @"        if(!ic){if(cj==='(')d++;else if(cj===')'){d--;if(d===0)break;}}"
+    @"      }"
+    @"      i=j;out+='(?:)';continue;"
+    @"    }"
+    @"    out+=c;"
+    @"  }"
+    @"  return out;"
+    @"}"
+    @"window.__s165Re=function(pattern,flags){"
+    @"  flags=flags||'';"
+    @"  try{return new OrigRegExp(pattern,flags);}catch(e){}"
+    @"  var sf=flags.replace(/v/g,'u');"
+    @"  if(sf!==flags){try{return new OrigRegExp(pattern,sf);}catch(e){}}"
+    @"  var p=parseLeadingLB(pattern);"
+    @"  if(p&&p.lb.indexOf('(?<=')===-1&&p.lb.indexOf('(?<!')===-1&&p.rest.indexOf('(?<=')===-1&&p.rest.indexOf('(?<!')===-1){"
+    @"    try{"
+    @"      var bf=sf.replace(/[gy]/g,''),isG=sf.indexOf('g')!==-1,isY=sf.indexOf('y')!==-1;"
+    @"      var lbRe=new OrigRegExp('(?:'+p.lb+')$',bf);"
+    @"      var scanRe=new OrigRegExp(p.rest,bf+'g');"
+    @"      var re=new OrigRegExp(stripAllLB(pattern),sf);"
+    @"      var okLB=function(str,idx){var ok=lbRe.test(str.slice(0,idx));return p.neg?!ok:ok;};"
+    @"      var execFn=function(str){"
+    @"        str=String(str);"
+    @"        var st=(isG||isY)?(this.lastIndex||0):0;"
+    @"        scanRe.lastIndex=st;var m;"
+    @"        while((m=scanRe.exec(str))!==null){"
+    @"          if(isY&&m.index!==st){this.lastIndex=0;return null;}"
+    @"          if(okLB(str,m.index)){if(isG||isY)this.lastIndex=m.index+m[0].length;return m;}"
+    @"          if(m[0].length===0)scanRe.lastIndex=m.index+1;"
+    @"          if(isY){this.lastIndex=0;return null;}"
+    @"        }"
+    @"        if(isG||isY)this.lastIndex=0;return null;"
+    @"      };"
+    @"      re.exec=execFn;"
+    @"      re.test=function(str){return execFn.call(this,str)!==null;};"
+    @"      if(typeof Symbol==='function'){"
+    @"        if(Symbol.match){re[Symbol.match]=function(str){"
+    @"          str=String(str);if(!isG)return execFn.call(this,str);"
+    @"          var res=[],m;this.lastIndex=0;"
+    @"          while((m=execFn.call(this,str))!==null){res.push(m[0]);if(m[0].length===0)this.lastIndex++;}"
+    @"          return res.length?res:null;};}"
+    @"        if(Symbol.search){re[Symbol.search]=function(str){"
+    @"          var pv=this.lastIndex;this.lastIndex=0;var m=execFn.call(this,String(str));this.lastIndex=pv;return m?m.index:-1;};}"
+    @"        if(Symbol.replace){re[Symbol.replace]=function(str,rep){"
+    @"          str=String(str);var pv=this.lastIndex;if(isG)this.lastIndex=0;"
+    @"          var out='',last=0,m;"
+    @"          while((m=execFn.call(this,str))!==null){"
+    @"            out+=str.slice(last,m.index);"
+    @"            if(typeof rep==='function'){var a=m.slice();a.push(m.index,str);if(m.groups)a.push(m.groups);out+=String(rep.apply(undefined,a));}"
+    @"            else{out+=String(rep).replace(/\\$([$&`']|\\d\\d?)/g,function(_,t){"
+    @"              if(t==='$')return '$';if(t==='&')return m[0];if(t==='`')return str.slice(0,m.index);if(t===\"'\")return str.slice(m.index+m[0].length);"
+    @"              var n=parseInt(t,10);return(n>0&&n<m.length)?(m[n]||''):'$'+t;});}"
+    @"            last=m.index+m[0].length;if(!isG)break;"
+    @"            if(m[0].length===0){if(last<str.length){out+=str.charAt(last);last++;}this.lastIndex=last;if(last>str.length)break;}"
+    @"          }"
+    @"          out+=str.slice(last);if(!isG)this.lastIndex=pv;return out;};}"
+    @"        if(Symbol.split){re[Symbol.split]=function(str,limit){"
+    @"          str=String(str);var lim=limit===undefined?0xFFFFFFFF:(limit>>>0);if(lim===0)return[];"
+    @"          var res=[],last=0,pos=0;"
+    @"          while(pos<=str.length&&res.length<lim){"
+    @"            scanRe.lastIndex=pos;var m=scanRe.exec(str);if(!m)break;"
+    @"            if(!okLB(str,m.index)){pos=m.index+1;continue;}"
+    @"            if(m[0].length===0&&m.index===last){pos=m.index+1;continue;}"
+    @"            res.push(str.slice(last,m.index));"
+    @"            for(var k=1;k<m.length&&res.length<lim;k++)res.push(m[k]);"
+    @"            last=m.index+m[0].length;pos=(m[0].length===0)?last+1:last;"
+    @"          }"
+    @"          if(res.length<lim)res.push(str.slice(last));return res;};}"
+    @"      }"
+    @"      return re;"
+    @"    }catch(e){}"
+    @"  }"
+    @"  try{return new OrigRegExp(stripAllLB(pattern),sf);}catch(e){return /(?!)/;}"
+    @"};"
+    @"var PatchedRegExp=function RegExp(pattern,flags){"
+    @"  try{if(new.target)return new OrigRegExp(pattern,flags);return OrigRegExp(pattern,flags);}"
+    @"  catch(e){if(e&&e.name==='SyntaxError'&&typeof pattern==='string')return window.__s165Re(pattern,flags);throw e;}"
+    @"};"
+    @"PatchedRegExp.prototype=OrigRegExp.prototype;"
+    @"Object.setPrototypeOf(PatchedRegExp,OrigRegExp);"
+    @"window.RegExp=PatchedRegExp;"
+    @"}catch(e){}"
     // 1. Promise.withResolvers (17.4) & Promise.try (18.2)
     @"try{if(typeof Promise==='function'){"
     @"if(!Promise.withResolvers){Promise.withResolvers=function(){var r,j;var p=new this(function(res,rej){r=res;j=rej;});return{promise:p,resolve:r,reject:j};};}"
@@ -126,21 +238,74 @@ static NSString * const kHighVersionPolyfillsJS =
     @"}}catch(e){}"
     @"})();";
 
-static NSString * const kPayPalDebugJS =
+static NSString * const kPayPalRuntimeFixAndDebugJS =
     @"(function(){"
-    @"if(window.__ppDbg||!/paypal\\.com$/i.test(location.hostname))return;"
-    @"window.__ppDbg=1;var logs=window.__ppLogs=[],probed=window.__ppProbed={};"
-    @"var btn=null;"
+    @"if(window.__ppFix||!/paypal\\.com$/i.test(location.hostname))return;"
+    @"window.__ppFix=1;"
+    @"var logs=window.__ppLogs=[],btn=null;"
     @"function upd(){try{if(btn)btn.textContent='ERR('+logs.length+')';}catch(e){}}"
-    @"function add(t,m){try{var s=t+': '+String(m).slice(0,360);if(logs.length<60&&logs.indexOf(s)===-1)logs.push(s);upd();}catch(e){}}"
+    @"function add(t,m){try{var s=t+': '+String(m).slice(0,320);if(logs.length<60&&logs.indexOf(s)===-1)logs.push(s);upd();}catch(e){}}"
     @"window.__ppAddLog=add;"
-    @"function probeUrl(u){try{"
-    @"  if(!u||probed[u]||Object.keys(probed).length>=5)return;"
-    @"  probed[u]=1;"
-    @"  if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.__ppProbe){"
-    @"    window.webkit.messageHandlers.__ppProbe.postMessage(u);"
+    // Preserve document.currentScript for proxied scripts
+    @"try{"
+    @"  var csDesc=Object.getOwnPropertyDescriptor(Document.prototype,'currentScript');"
+    @"  if(csDesc&&csDesc.get){"
+    @"    Object.defineProperty(Document.prototype,'currentScript',{configurable:true,"
+    @"      get:function(){return window.__s165CurrentScript||csDesc.get.call(this);}});"
     @"  }"
-    @"}catch(e){}}"
+    @"}catch(e){}"
+    // Dynamic <script> proxy for paypalobjects.com / paypal.com JS chunks
+    @"var sMap=window.__s165ScriptMap={},nextId=1;"
+    @"window.__s165FinishScript=function(id,ok){"
+    @"  var s=sMap[id];if(!s)return;delete sMap[id];"
+    @"  try{s.dispatchEvent(new Event(ok?'load':'error'));}catch(e){}"
+    @"};"
+    @"function proxyUrlFor(node){"
+    @"  if(!node||node.nodeType!==1||node.tagName!=='SCRIPT'||node.__s165Proxied)return null;"
+    @"  var t=(node.type||'').trim();"
+    @"  if(t&&!/^(text|application)\\/(javascript|ecmascript)$/i.test(t))return null;"
+    @"  var src=node.getAttribute('src')||node.src||'';"
+    @"  if(!src)return null;"
+    @"  try{"
+    @"    var u=new URL(src,location.href);"
+    @"    if(u.protocol!=='https:')return null;"
+    @"    if(!/(^|\\.)paypal(objects)?\\.com$/i.test(u.hostname))return null;"
+    @"    if(!/\\.js(\\?|$)/i.test(u.pathname+u.search))return null;"
+    @"    if(/(rum|tealeaf|telemetry|qualtrics)/i.test(u.href))return null;"
+    @"    return u.href;"
+    @"  }catch(e){return null;}"
+    @"}"
+    @"function handleProxy(node,url){"
+    @"  if(!window.webkit||!window.webkit.messageHandlers||!window.webkit.messageHandlers.__ppScriptProxy)return false;"
+    @"  node.__s165Proxied=1;"
+    @"  var id=nextId++;sMap[id]=node;"
+    @"  window.webkit.messageHandlers.__ppScriptProxy.postMessage({id:id,url:url,ref:location.href});"
+    @"  return true;"
+    @"}"
+    @"try{"
+    @"  var oAC=Node.prototype.appendChild,oIB=Node.prototype.insertBefore;"
+    @"  Node.prototype.appendChild=function(node){"
+    @"    var u=proxyUrlFor(node);"
+    @"    if(u&&handleProxy(node,u))return node;"
+    @"    return oAC.apply(this,arguments);"
+    @"  };"
+    @"  Node.prototype.insertBefore=function(node,ref){"
+    @"    var u=proxyUrlFor(node);"
+    @"    if(u&&handleProxy(node,u))return node;"
+    @"    return oIB.apply(this,arguments);"
+    @"  };"
+    @"  var oAp=Element.prototype.append;"
+    @"  if(oAp){Element.prototype.append=function(){"
+    @"    var kept=[];"
+    @"    for(var i=0;i<arguments.length;i++){"
+    @"      var n=arguments[i],u=proxyUrlFor(n);"
+    @"      if(u&&handleProxy(n,u))continue;"
+    @"      kept.push(n);"
+    @"    }"
+    @"    if(kept.length)return oAp.apply(this,kept);"
+    @"  };}"
+    @"}catch(e){}"
+    // Debug capture button (will be removed once confirmed working)
     @"window.addEventListener('error',function(e){"
     @"  if(e&&e.message){add('ERR',e.message+' @'+(e.filename||'').split('/').pop()+':'+e.lineno);}"
     @"  else if(e&&e.target&&(e.target.src||e.target.href)){add('RES_FAIL',(e.target.tagName||'')+' '+(e.target.src||e.target.href));}"
@@ -149,34 +314,8 @@ static NSString * const kPayPalDebugJS =
     @"  var r=e&&e.reason;add('REJ',(r&&r.message)?r.message:r);"
     @"});"
     @"var ce=console.error;console.error=function(){"
-    @"  try{"
-    @"    var a=[].slice.call(arguments).map(function(x){return(x&&x.message)?x.message:String(x);}).join(' ');"
-    @"    add('CERR',a);"
-    @"    var m=a.match(/https:\\/\\/[^\\s),'\"`]+\\.js(?:\\?[^\\s),'\"`]+)?/gi);"
-    @"    if(m){for(var i=0;i<m.length;i++)probeUrl(m[i]);}"
-    @"  }catch(e){}"
+    @"  try{var a=[].slice.call(arguments).map(function(x){return(x&&x.message)?x.message:String(x);}).join(' ');add('CERR',a);}catch(e){}"
     @"  if(ce)return ce.apply(this,arguments);"
-    @"};"
-    @"var of=window.fetch;if(of){window.fetch=function(u,o){"
-    @"  var url=typeof u==='string'?u:(u&&u.url)||'';"
-    @"  return of.apply(this,arguments).then(function(res){"
-    @"    if(res&&res.status>=400&&!/rum|tealeaf|telemetry/i.test(url))add('HTTP'+res.status,url.replace(/^https?:\\/\\/[^\\/]+/,''));"
-    @"    return res;"
-    @"  },function(err){"
-    @"    if(!/rum|tealeaf|telemetry/i.test(url))add('FETCH_ERR',url.replace(/^https?:\\/\\/[^\\/]+/,'')+' '+err);"
-    @"    throw err;"
-    @"  });"
-    @"};}"
-    @"var oxo=XMLHttpRequest.prototype.open,oxs=XMLHttpRequest.prototype.send;"
-    @"XMLHttpRequest.prototype.open=function(m,u){this.__ppUrl=String(u||'');return oxo.apply(this,arguments);};"
-    @"XMLHttpRequest.prototype.send=function(){"
-    @"  this.addEventListener('loadend',function(){"
-    @"    var u=this.__ppUrl||'';"
-    @"    if((this.status===0||this.status>=400)&&!/rum|tealeaf|telemetry/i.test(u)){"
-    @"      add('XHR'+this.status,u.replace(/^https?:\\/\\/[^\\/]+/,''));"
-    @"    }"
-    @"  });"
-    @"  return oxs.apply(this,arguments);"
     @"};"
     @"function mount(){try{"
     @"  if(btn||!document.documentElement)return;"
@@ -193,6 +332,318 @@ static NSString * const kPayPalDebugJS =
     @"setTimeout(mount,1500);"
     @"})();";
 
+// ---- Native JS Lexer: Rewrites only RegExp literals containing (?<= or (?<! ----
+
+static inline BOOL IsIdentStart(unichar c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' || c >= 0x80;
+}
+
+static inline BOOL IsIdentPart(unichar c) {
+    return IsIdentStart(c) || (c >= '0' && c <= '9');
+}
+
+static inline BOOL IsSpaceChar(unichar c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == 0x0C || c == 0xA0 || c == 0xFEFF;
+}
+
+static inline BOOL WordEquals(const unichar *buf, NSUInteger start, NSUInteger len, const char *lit) {
+    NSUInteger i = 0;
+    while (i < len && lit[i] != '\0') {
+        if (buf[start + i] != (unichar)(unsigned char)lit[i]) return NO;
+        i++;
+    }
+    return (i == len && lit[i] == '\0');
+}
+
+static BOOL IsRegexPrefixKeyword(const unichar *buf, NSUInteger start, NSUInteger len) {
+    switch (len) {
+        case 2: return WordEquals(buf, start, len, "do") || WordEquals(buf, start, len, "in") || WordEquals(buf, start, len, "of");
+        case 3: return WordEquals(buf, start, len, "new");
+        case 4: return WordEquals(buf, start, len, "case") || WordEquals(buf, start, len, "else") || WordEquals(buf, start, len, "void");
+        case 5: return WordEquals(buf, start, len, "throw") || WordEquals(buf, start, len, "yield") || WordEquals(buf, start, len, "await");
+        case 6: return WordEquals(buf, start, len, "return") || WordEquals(buf, start, len, "typeof") || WordEquals(buf, start, len, "delete");
+        case 10: return WordEquals(buf, start, len, "instanceof");
+        default: return NO;
+    }
+}
+
+static BOOL IsCtrlKeyword(const unichar *buf, NSUInteger start, NSUInteger len) {
+    switch (len) {
+        case 2: return WordEquals(buf, start, len, "if");
+        case 3: return WordEquals(buf, start, len, "for");
+        case 4: return WordEquals(buf, start, len, "with");
+        case 5: return WordEquals(buf, start, len, "while");
+        default: return NO;
+    }
+}
+
+static void AppendEscapedJSString(NSMutableString *out, const unichar *buf, NSUInteger start, NSUInteger count) {
+    for (NSUInteger k = 0; k < count; k++) {
+        unichar ch = buf[start + k];
+        if (ch == '\\') [out appendString:@"\\\\"];
+        else if (ch == '"') [out appendString:@"\\\""];
+        else if (ch == '\n') [out appendString:@"\\n"];
+        else if (ch == '\r') [out appendString:@"\\r"];
+        else if (ch == 0x2028) [out appendString:@"\\u2028"];
+        else if (ch == 0x2029) [out appendString:@"\\u2029"];
+        else [out appendFormat:@"%C", ch];
+    }
+}
+
+static NSString *RewriteUnsupportedRegexes(NSString *code, NSUInteger *outCount) {
+    if (outCount) *outCount = 0;
+    if (!code || code.length < 6) return code;
+    if ([code rangeOfString:@"(?<="].location == NSNotFound &&
+        [code rangeOfString:@"(?<!"].location == NSNotFound) {
+        return code;
+    }
+
+    NSUInteger len = code.length;
+    unichar *buf = (unichar *)malloc(sizeof(unichar) * len);
+    if (!buf) return code;
+    [code getCharacters:buf range:NSMakeRange(0, len)];
+
+    NSMutableString *out = nil;
+    NSUInteger lastFlushed = 0;
+    NSUInteger rewritten = 0;
+
+    BOOL canStartRegex = YES;
+    BOOL afterDot = NO;
+    BOOL lastWasCtrl = NO;
+    BOOL inTemplate = NO;
+    int braceDepth = 0;
+    int tplBraceStack[64];
+    int tplTop = 0;
+    BOOL parenIsCtrl[1024];
+    int parenTop = 0;
+
+    NSUInteger i = 0;
+    while (i < len) {
+        if (inTemplate) {
+            unichar c = buf[i];
+            if (c == '\\' && i + 1 < len) { i += 2; continue; }
+            if (c == '$' && i + 1 < len && buf[i + 1] == '{') {
+                if (tplTop < 64) tplBraceStack[tplTop++] = braceDepth;
+                braceDepth++;
+                inTemplate = NO;
+                canStartRegex = YES;
+                afterDot = NO;
+                lastWasCtrl = NO;
+                i += 2;
+                continue;
+            }
+            if (c == '`') {
+                inTemplate = NO;
+                canStartRegex = NO;
+                afterDot = NO;
+                lastWasCtrl = NO;
+            }
+            i++;
+            continue;
+        }
+
+        unichar c = buf[i];
+        if (IsSpaceChar(c)) { i++; continue; }
+
+        // Comments or Regex or Division
+        if (c == '/') {
+            if (i + 1 < len && buf[i + 1] == '/') {
+                i += 2;
+                while (i < len && buf[i] != '\n' && buf[i] != '\r') i++;
+                continue;
+            }
+            if (i + 1 < len && buf[i + 1] == '*') {
+                i += 2;
+                while (i + 1 < len && !(buf[i] == '*' && buf[i + 1] == '/')) i++;
+                i = (i + 1 < len) ? i + 2 : len;
+                continue;
+            }
+            if (canStartRegex) {
+                NSUInteger j = i + 1;
+                BOOL inClass = NO, valid = NO, hasLB = NO;
+                while (j < len) {
+                    unichar rc = buf[j];
+                    if (rc == '\n' || rc == '\r' || rc == 0x2028 || rc == 0x2029) break;
+                    if (rc == '\\') {
+                        if (j + 1 < len) {
+                            unichar nc = buf[j + 1];
+                            if (nc == '\n' || nc == '\r') break;
+                            j += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    if (rc == '[') { inClass = YES; j++; continue; }
+                    if (rc == ']') { inClass = NO; j++; continue; }
+                    if (!inClass) {
+                        if (rc == '/') { valid = YES; break; }
+                        if (rc == '(' && j + 3 < len && buf[j + 1] == '?' && buf[j + 2] == '<' &&
+                            (buf[j + 3] == '=' || buf[j + 3] == '!')) {
+                            hasLB = YES;
+                        }
+                    }
+                    j++;
+                }
+                if (valid) {
+                    NSUInteger bodyStart = i + 1;
+                    NSUInteger bodyLen = j - bodyStart;
+                    NSUInteger flagsStart = j + 1;
+                    NSUInteger f = flagsStart;
+                    while (f < len && ((buf[f] >= 'a' && buf[f] <= 'z') || (buf[f] >= 'A' && buf[f] <= 'Z'))) f++;
+                    NSUInteger flagsLen = f - flagsStart;
+                    if (hasLB) {
+                        if (!out) out = [NSMutableString stringWithCapacity:len + 1024];
+                        if (i > lastFlushed) {
+                            [out appendString:[code substringWithRange:NSMakeRange(lastFlushed, i - lastFlushed)]];
+                        }
+                        if (out.length > 0 && IsIdentPart([out characterAtIndex:out.length - 1])) {
+                            [out appendString:@" "];
+                        }
+                        [out appendString:@"__s165Re(\""];
+                        AppendEscapedJSString(out, buf, bodyStart, bodyLen);
+                        [out appendString:@"\",\""];
+                        if (flagsLen > 0) {
+                            [out appendString:[code substringWithRange:NSMakeRange(flagsStart, flagsLen)]];
+                        }
+                        [out appendString:@"\")"];
+                        lastFlushed = f;
+                        rewritten++;
+                    }
+                    i = f;
+                    canStartRegex = NO;
+                    afterDot = NO;
+                    lastWasCtrl = NO;
+                    continue;
+                }
+            }
+            canStartRegex = YES;
+            afterDot = NO;
+            lastWasCtrl = NO;
+            i++;
+            continue;
+        }
+
+        // String literals
+        if (c == '"' || c == '\'') {
+            unichar quote = c;
+            i++;
+            while (i < len) {
+                unichar sc = buf[i];
+                if (sc == '\\' && i + 1 < len) { i += 2; continue; }
+                i++;
+                if (sc == quote) break;
+            }
+            canStartRegex = NO;
+            afterDot = NO;
+            lastWasCtrl = NO;
+            continue;
+        }
+
+        // Template literal start
+        if (c == '`') {
+            inTemplate = YES;
+            i++;
+            continue;
+        }
+
+        // Identifiers & keywords
+        if (IsIdentStart(c)) {
+            NSUInteger ws = i;
+            i++;
+            while (i < len && IsIdentPart(buf[i])) i++;
+            NSUInteger wl = i - ws;
+            if (afterDot) {
+                canStartRegex = NO;
+                lastWasCtrl = NO;
+                afterDot = NO;
+            } else {
+                canStartRegex = IsRegexPrefixKeyword(buf, ws, wl);
+                lastWasCtrl = IsCtrlKeyword(buf, ws, wl);
+            }
+            continue;
+        }
+
+        // Numbers
+        if (c >= '0' && c <= '9') {
+            i++;
+            while (i < len) {
+                unichar nc = buf[i];
+                if ((nc >= '0' && nc <= '9') || (nc >= 'a' && nc <= 'z') || (nc >= 'A' && nc <= 'Z') || nc == '_' || nc == '.') {
+                    if ((nc == 'e' || nc == 'E') && i + 1 < len && (buf[i + 1] == '+' || buf[i + 1] == '-')) i++;
+                    i++;
+                } else {
+                    break;
+                }
+            }
+            canStartRegex = NO;
+            afterDot = NO;
+            lastWasCtrl = NO;
+            continue;
+        }
+
+        // Dot / spread / decimal
+        if (c == '.') {
+            if (i + 2 < len && buf[i + 1] == '.' && buf[i + 2] == '.') {
+                canStartRegex = YES; afterDot = NO; lastWasCtrl = NO; i += 3; continue;
+            }
+            if (i + 1 < len && buf[i + 1] >= '0' && buf[i + 1] <= '9') {
+                i++;
+                while (i < len && ((buf[i] >= '0' && buf[i] <= '9') || buf[i] == '_')) i++;
+                canStartRegex = NO; afterDot = NO; lastWasCtrl = NO; continue;
+            }
+            canStartRegex = NO; afterDot = YES; lastWasCtrl = NO; i++; continue;
+        }
+
+        // Grouping & braces
+        if (c == '(') {
+            if (parenTop < 1024) parenIsCtrl[parenTop++] = lastWasCtrl;
+            canStartRegex = YES; afterDot = NO; lastWasCtrl = NO; i++; continue;
+        }
+        if (c == ')') {
+            BOOL wasCtrl = (parenTop > 0) ? parenIsCtrl[--parenTop] : NO;
+            canStartRegex = wasCtrl; afterDot = NO; lastWasCtrl = NO; i++; continue;
+        }
+        if (c == '[') {
+            canStartRegex = YES; afterDot = NO; lastWasCtrl = NO; i++; continue;
+        }
+        if (c == ']') {
+            canStartRegex = NO; afterDot = NO; lastWasCtrl = NO; i++; continue;
+        }
+        if (c == '{') {
+            braceDepth++;
+            canStartRegex = YES; afterDot = NO; lastWasCtrl = NO; i++; continue;
+        }
+        if (c == '}') {
+            if (braceDepth > 0) braceDepth--;
+            if (tplTop > 0 && braceDepth == tplBraceStack[tplTop - 1]) {
+                tplTop--;
+                inTemplate = YES;
+                i++;
+                continue;
+            }
+            canStartRegex = YES; afterDot = NO; lastWasCtrl = NO; i++; continue;
+        }
+
+        // ++ and -- preserve canStartRegex
+        if ((c == '+' || c == '-') && i + 1 < len && buf[i + 1] == c) {
+            afterDot = NO; lastWasCtrl = NO; i += 2; continue;
+        }
+
+        canStartRegex = YES;
+        afterDot = NO;
+        lastWasCtrl = NO;
+        i++;
+    }
+
+    free(buf);
+    if (rewritten == 0 || !out) return code;
+    if (lastFlushed < len) {
+        [out appendString:[code substringWithRange:NSMakeRange(lastFlushed, len - lastFlushed)]];
+    }
+    if (outCount) *outCount = rewritten;
+    return out;
+}
+
 static void SendProbeLog(WKWebView *wv, NSString *tag, NSString *detail) {
     if (!wv || !tag || !detail) return;
     NSData *payload = [NSJSONSerialization dataWithJSONObject:@[tag, detail] options:0 error:nil];
@@ -205,61 +656,72 @@ static void SendProbeLog(WKWebView *wv, NSString *tag, NSString *detail) {
     });
 }
 
-@interface PPProbeHandler : NSObject <WKScriptMessageHandler>
+@interface PPScriptProxyHandler : NSObject <WKScriptMessageHandler>
 @end
 
-@implementation PPProbeHandler
+@implementation PPScriptProxyHandler
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
-    if (![message.body isKindOfClass:[NSString class]]) return;
-    NSString *urlStr = (NSString *)message.body;
+    if (![message.body isKindOfClass:[NSDictionary class]]) return;
+    NSDictionary *dict = (NSDictionary *)message.body;
+    NSNumber *idNum = dict[@"id"];
+    NSString *urlStr = dict[@"url"];
+    NSString *refStr = dict[@"ref"];
+    if (![idNum isKindOfClass:[NSNumber class]] || ![urlStr isKindOfClass:[NSString class]]) return;
+
+    NSInteger scriptId = idNum.integerValue;
     NSURL *url = [NSURL URLWithString:urlStr];
-    if (!url || ![url.scheme.lowercaseString isEqualToString:@"https"]) return;
     WKWebView *wv = message.webView;
-    if (!wv) return;
+    if (!url || !wv) return;
     NSString *fileName = url.lastPathComponent ?: urlStr;
 
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                       cachePolicy:NSURLRequestUseProtocolCachePolicy
+                                                   timeoutInterval:20.0];
     [req setValue:kSafari165UA forHTTPHeaderField:@"User-Agent"];
-    req.timeoutInterval = 15.0;
+    if ([refStr isKindOfClass:[NSString class]] && refStr.length > 0) {
+        [req setValue:refStr forHTTPHeaderField:@"Referer"];
+    }
 
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            if (error || !data || data.length == 0) {
-                NSString *msg = error ? error.localizedDescription : @"empty response";
-                SendProbeLog(wv, @"PROBE_DL_ERR", [NSString stringWithFormat:@"%@ => %@", fileName, msg]);
+            NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            if (error || !data || data.length == 0 || status >= 400) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [wv evaluateJavaScript:[NSString stringWithFormat:@"if(window.__s165FinishScript)window.__s165FinishScript(%ld,false);", (long)scriptId]
+                         completionHandler:nil];
+                });
                 return;
             }
+
             NSString *code = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            if (!code) code = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
             if (!code) {
-                code = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [wv evaluateJavaScript:[NSString stringWithFormat:@"if(window.__s165FinishScript)window.__s165FinishScript(%ld,false);", (long)scriptId]
+                         completionHandler:nil];
+                });
+                return;
             }
-            if (!code) return;
+
+            NSUInteger reCount = 0;
+            NSString *patched = RewriteUnsupportedRegexes(code, &reCount);
 
             dispatch_async(dispatch_get_main_queue(), ^{
-                [wv evaluateJavaScript:code completionHandler:^(id res, NSError *jsErr) {
-                    if (!jsErr) {
-                        SendProbeLog(wv, @"PROBE_OK", [NSString stringWithFormat:@"%@ (%luB)", fileName, (unsigned long)code.length]);
-                        return;
+                NSString *setCur = [NSString stringWithFormat:
+                    @"window.__s165CurrentScript=(window.__s165ScriptMap&&window.__s165ScriptMap[%ld])||null;", (long)scriptId];
+                [wv evaluateJavaScript:setCur completionHandler:nil];
+                [wv evaluateJavaScript:patched completionHandler:^(id res, NSError *jsErr) {
+                    if (jsErr) {
+                        NSString *excMsg = jsErr.userInfo[@"WKJavaScriptExceptionMessage"] ?: jsErr.localizedDescription;
+                        SendProbeLog(wv, @"PROXY_JS_ERR", [NSString stringWithFormat:@"%@ => %@", fileName, excMsg]);
+                    } else if (reCount > 0) {
+                        SendProbeLog(wv, @"FIXED_RE", [NSString stringWithFormat:@"%@ (%lu regexes)", fileName, (unsigned long)reCount]);
                     }
-                    NSString *excMsg = jsErr.userInfo[@"WKJavaScriptExceptionMessage"] ?: jsErr.localizedDescription;
-                    NSNumber *ln = jsErr.userInfo[@"WKJavaScriptExceptionLineNumber"];
-                    NSNumber *col = jsErr.userInfo[@"WKJavaScriptExceptionColumnNumber"];
-                    NSString *seg = @"";
-                    if (ln && ln.integerValue > 0) {
-                        NSArray<NSString *> *lines = [code componentsSeparatedByString:@"\n"];
-                        NSInteger idx = ln.integerValue - 1;
-                        if (idx < 0 || idx >= (NSInteger)lines.count) idx = 0;
-                        NSString *lineStr = lines.count > 0 ? lines[idx] : @"";
-                        NSInteger c = col ? MAX(0, col.integerValue - 1) : 0;
-                        NSInteger start = MAX(0, c - 40);
-                        NSInteger len = MIN((NSInteger)lineStr.length - start, 95);
-                        if (len > 0) seg = [lineStr substringWithRange:NSMakeRange(start, len)];
-                    }
-                    NSString *detail = [NSString stringWithFormat:@"%@ => %@ @L%@:C%@ | %@",
-                                        fileName, excMsg, ln ?: @"?", col ?: @"?", seg];
-                    SendProbeLog(wv, @"REAL_ERR", detail);
+                    NSString *doneJS = [NSString stringWithFormat:
+                        @"window.__s165CurrentScript=null;if(window.__s165FinishScript)window.__s165FinishScript(%ld,true);", (long)scriptId];
+                    [wv evaluateJavaScript:doneJS completionHandler:nil];
                 }];
             });
         }];
@@ -268,11 +730,11 @@ static void SendProbeLog(WKWebView *wv, NSString *tag, NSString *detail) {
 
 @end
 
-static PPProbeHandler *SharedProbeHandler(void) {
-    static PPProbeHandler *handler = nil;
+static PPScriptProxyHandler *SharedScriptProxyHandler(void) {
+    static PPScriptProxyHandler *handler = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        handler = [[PPProbeHandler alloc] init];
+        handler = [[PPScriptProxyHandler alloc] init];
     });
     return handler;
 }
@@ -283,255 +745,13 @@ static void AttachScriptsIfNeeded(WKUserContentController *ucc) {
     if (!ucc) return;
     if (objc_getAssociatedObject(ucc, &kScriptsAddedKey)) return;
     @try {
-        [ucc addScriptMessageHandler:SharedProbeHandler() name:@"__ppProbe"];
+        [ucc addScriptMessageHandler:SharedScriptProxyHandler() name:@"__ppScriptProxy"];
     } @catch (NSException *e) {}
     WKUserScript *polyScript = [[WKUserScript alloc] initWithSource:kHighVersionPolyfillsJS
                                                       injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                    forMainFrameOnly:NO];
-    WKUserScript *dbgScript = [[WKUserScript alloc] initWithSource:kPayPalDebugJS
+    WKUserScript *fixScript = [[WKUserScript alloc] initWithSource:kPayPalRuntimeFixAndDebugJS
                                                      injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                   forMainFrameOnly:YES];
     [ucc addUserScript:polyScript];
-    [ucc addUserScript:dbgScript];
-    objc_setAssociatedObject(ucc, &kScriptsAddedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-static NSString *Patched165UA(NSString *ua) {
-    if (!ua || ua.length == 0) {
-        return kSafari165UA;
-    }
-    if ([ua containsString:@"Macintosh"]) {
-        return ua;
-    }
-    if ([ua containsString:@"iPhone OS 16_2"] || [ua containsString:@"Version/16.2"]) {
-        return kSafari165UA;
-    }
-    return ua;
-}
-
-static NSInteger EffectivePort(NSURL *url) {
-    if (url.port) {
-        return url.port.integerValue;
-    }
-    NSString *scheme = url.scheme.lowercaseString;
-    if ([scheme isEqualToString:@"https"]) return 443;
-    if ([scheme isEqualToString:@"http"]) return 80;
-    return -1;
-}
-
-static NSString *RegistrableSite(NSString *host) {
-    NSString *lower = host.lowercaseString;
-    NSArray<NSString *> *parts = [lower componentsSeparatedByString:@"."];
-    if (parts.count <= 2) {
-        return lower;
-    }
-    NSString *lastTwo = [NSString stringWithFormat:@"%@.%@", parts[parts.count - 2], parts[parts.count - 1]];
-    NSSet<NSString *> *twoLevelSuffixes = [NSSet setWithObjects:
-        @"co.uk", @"org.uk", @"com.cn", @"net.cn", @"com.hk", @"com.tw", @"com.au", @"co.jp", nil];
-    if ([twoLevelSuffixes containsObject:lastTwo] && parts.count >= 3) {
-        return [NSString stringWithFormat:@"%@.%@", parts[parts.count - 3], lastTwo];
-    }
-    return lastTwo;
-}
-
-static BOOL IsTrustworthyURL(NSURL *url) {
-    NSString *scheme = url.scheme.lowercaseString;
-    if ([scheme isEqualToString:@"https"]) {
-        return YES;
-    }
-    NSString *host = url.host.lowercaseString;
-    return [host isEqualToString:@"localhost"] || [host isEqualToString:@"127.0.0.1"] || [host isEqualToString:@"::1"];
-}
-
-static NSURLRequest *AddSecFetchHeaders(NSURLRequest *request) {
-    if (!request || !request.URL || !IsTrustworthyURL(request.URL)) {
-        return request;
-    }
-    if ([request valueForHTTPHeaderField:@"Sec-Fetch-Site"] != nil) {
-        return request;
-    }
-
-    NSString *accept = [[request valueForHTTPHeaderField:@"Accept"] lowercaseString] ?: @"";
-    NSString *origin = [request valueForHTTPHeaderField:@"Origin"];
-    NSString *ext = request.URL.pathExtension.lowercaseString ?: @"";
-
-    NSString *dest = @"empty";
-    NSString *mode = @"cors";
-
-    if ([accept containsString:@"text/html"]) {
-        dest = @"document";
-        mode = @"navigate";
-    } else if (origin.length > 0 && [accept isEqualToString:@"*/*"]) {
-        dest = @"empty";
-        mode = @"cors";
-    } else if ([accept containsString:@"text/css"] || [ext isEqualToString:@"css"]) {
-        dest = @"style";
-        mode = @"no-cors";
-    } else if ([accept containsString:@"image/"] ||
-               [@[@"png", @"jpg", @"jpeg", @"gif", @"webp", @"svg", @"ico", @"avif"] containsObject:ext]) {
-        dest = @"image";
-        mode = @"no-cors";
-    } else if ([accept containsString:@"font/"] ||
-               [@[@"woff2", @"woff", @"ttf", @"otf"] containsObject:ext]) {
-        dest = @"font";
-        mode = @"cors";
-    } else if ([accept containsString:@"video/"]) {
-        dest = @"video";
-        mode = @"no-cors";
-    } else if ([accept containsString:@"audio/"]) {
-        dest = @"audio";
-        mode = @"no-cors";
-    } else if ([@[@"js", @"mjs"] containsObject:ext]) {
-        dest = @"script";
-        mode = (origin.length > 0) ? @"cors" : @"no-cors";
-    }
-
-    NSString *initiatorStr = nil;
-    if (origin.length > 0 && ![origin isEqualToString:@"null"]) {
-        initiatorStr = origin;
-    } else {
-        NSString *referer = [request valueForHTTPHeaderField:@"Referer"];
-        if (referer.length > 0) {
-            initiatorStr = referer;
-        }
-    }
-
-    NSString *site = @"none";
-    if (!initiatorStr) {
-        site = [dest isEqualToString:@"document"] ? @"none" : @"same-origin";
-    } else {
-        NSURL *initURL = [NSURL URLWithString:initiatorStr];
-        NSString *initScheme = initURL.scheme.lowercaseString;
-        NSString *reqScheme = request.URL.scheme.lowercaseString;
-        NSString *initHost = initURL.host.lowercaseString;
-        NSString *reqHost = request.URL.host.lowercaseString;
-
-        if (!initHost || !reqHost) {
-            site = @"cross-site";
-        } else if ([initScheme isEqualToString:reqScheme] &&
-                   [initHost isEqualToString:reqHost] &&
-                   EffectivePort(initURL) == EffectivePort(request.URL)) {
-            site = @"same-origin";
-        } else if ([initScheme isEqualToString:reqScheme] &&
-                   [RegistrableSite(initHost) isEqualToString:RegistrableSite(reqHost)]) {
-            site = @"same-site";
-        } else {
-            site = @"cross-site";
-        }
-    }
-
-    NSMutableURLRequest *mutableReq = [request mutableCopy];
-    [mutableReq setValue:dest forHTTPHeaderField:@"Sec-Fetch-Dest"];
-    [mutableReq setValue:mode forHTTPHeaderField:@"Sec-Fetch-Mode"];
-    [mutableReq setValue:site forHTTPHeaderField:@"Sec-Fetch-Site"];
-    return mutableReq;
-}
-
-%group UIHooks
-
-%hook WKWebView
-
-- (instancetype)initWithFrame:(CGRect)frame configuration:(WKWebViewConfiguration *)configuration {
-    if (configuration && configuration.userContentController) {
-        AttachScriptsIfNeeded(configuration.userContentController);
-    }
-    WKWebView *wv = %orig;
-    if (wv) {
-        [wv setCustomUserAgent:kSafari165UA];
-        AttachScriptsIfNeeded(wv.configuration.userContentController);
-    }
-    return wv;
-}
-
-- (void)setCustomUserAgent:(NSString *)ua {
-    %orig(Patched165UA(ua));
-}
-
-- (void)_setCustomUserAgent:(NSString *)ua {
-    %orig(Patched165UA(ua));
-}
-
-%end
-
-%hook WKWebpagePreferences
-
-- (void)_setCustomUserAgent:(NSString *)ua {
-    if (self.preferredContentMode == WKContentModeDesktop) {
-        %orig;
-        return;
-    }
-    %orig(Patched165UA(ua));
-}
-
-%end
-
-%end
-
-%group NetworkingHooks
-
-%hook NSURLSession
-
-- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
-    return %orig(AddSecFetchHeaders(request));
-}
-
-- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
-                            completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
-    return %orig(AddSecFetchHeaders(request), completionHandler);
-}
-
-- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData {
-    return %orig(AddSecFetchHeaders(request), bodyData);
-}
-
-- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
-                                         fromData:(NSData *)bodyData
-                                completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
-    return %orig(AddSecFetchHeaders(request), bodyData, completionHandler);
-}
-
-- (NSURLSessionUploadTask *)uploadTaskWithStreamedRequest:(NSURLRequest *)request {
-    return %orig(AddSecFetchHeaders(request));
-}
-
-%end
-
-%hook __NSURLSessionLocal
-
-- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
-    return %orig(AddSecFetchHeaders(request));
-}
-
-- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
-                            completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
-    return %orig(AddSecFetchHeaders(request), completionHandler);
-}
-
-- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData {
-    return %orig(AddSecFetchHeaders(request), bodyData);
-}
-
-- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
-                                         fromData:(NSData *)bodyData
-                                completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
-    return %orig(AddSecFetchHeaders(request), bodyData, completionHandler);
-}
-
-- (NSURLSessionUploadTask *)uploadTaskWithStreamedRequest:(NSURLRequest *)request {
-    return %orig(AddSecFetchHeaders(request));
-}
-
-%end
-
-%end
-
-%ctor {
-    NSString *bundleID = [NSBundle mainBundle].bundleIdentifier;
-    NSString *procName = [NSProcessInfo processInfo].processName;
-    if ([bundleID isEqualToString:@"com.apple.WebKit.Networking"] ||
-        [procName containsString:@"WebKit.Networking"]) {
-        %init(NetworkingHooks);
-    } else {
-        %init(UIHooks);
-    }
-}
+    [ucc addUserScript:
