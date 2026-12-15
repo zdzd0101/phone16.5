@@ -1,0 +1,34 @@
+name: Build Safari165UA (RootHide)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          brew install make ldid
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Setup RootHide Theos & iOS 16.5 SDK
+        run: |
+          git clone --depth=1 --recurse-submodules https://github.com/roothide/theos.git "$GITHUB_WORKSPACE/theos"
+          echo "THEOS=$GITHUB_WORKSPACE/theos" >> "$GITHUB_ENV"
+          curl -fSL https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz -o sdk.tar.xz
+          tar -xJf sdk.tar.xz -C "$GITHUB_WORKSPACE/theos/sdks"
+          rm -f sdk.tar.xz
+
+      - name: Build RootHide deb
+        run: |
+          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+
+      - name: Upload deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: Safari165UA-roothide-deb
+          path: packages/*.deb
