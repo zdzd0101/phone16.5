@@ -9,6 +9,72 @@
 static NSString * const kSafari165UA =
     @"Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1";
 
+static NSString * const kPayPalDebugJS =
+    @"(function(){"
+    @"if(window.__ppDbg||!/paypal\\.com$/i.test(location.hostname))return;"
+    @"window.__ppDbg=1;var logs=window.__ppLogs=[];"
+    @"function add(t,m){try{var s=t+': '+String(m).slice(0,220);if(logs.length<60&&logs.indexOf(s)===-1)logs.push(s);upd();}catch(e){}}"
+    @"window.addEventListener('error',function(e){"
+    @"  if(e&&e.message){add('ERR',e.message+' @'+(e.filename||'').split('/').pop()+':'+e.lineno);}"
+    @"  else if(e&&e.target&&(e.target.src||e.target.href)){add('RES_FAIL',(e.target.tagName||'')+' '+(e.target.src||e.target.href));}"
+    @"},true);"
+    @"window.addEventListener('unhandledrejection',function(e){"
+    @"  var r=e&&e.reason;add('REJ',(r&&r.message)?r.message:r);"
+    @"});"
+    @"var ce=console.error;console.error=function(){"
+    @"  try{var a=[].slice.call(arguments).map(function(x){return(x&&x.message)?x.message:String(x);}).join(' ');add('CERR',a);}catch(e){}"
+    @"  if(ce)return ce.apply(this,arguments);"
+    @"};"
+    @"var of=window.fetch;if(of){window.fetch=function(u,o){"
+    @"  var url=typeof u==='string'?u:(u&&u.url)||'';"
+    @"  return of.apply(this,arguments).then(function(res){"
+    @"    if(res&&res.status>=400&&!/rum|tealeaf|telemetry/i.test(url))add('HTTP'+res.status,url.replace(/^https?:\\/\\/[^\\/]+/,''));"
+    @"    return res;"
+    @"  },function(err){"
+    @"    if(!/rum|tealeaf|telemetry/i.test(url))add('FETCH_ERR',url.replace(/^https?:\\/\\/[^\\/]+/,'')+' '+err);"
+    @"    throw err;"
+    @"  });"
+    @"};}"
+    @"var oxo=XMLHttpRequest.prototype.open,oxs=XMLHttpRequest.prototype.send;"
+    @"XMLHttpRequest.prototype.open=function(m,u){this.__ppUrl=String(u||'');return oxo.apply(this,arguments);};"
+    @"XMLHttpRequest.prototype.send=function(){"
+    @"  this.addEventListener('loadend',function(){"
+    @"    var u=this.__ppUrl||'';"
+    @"    if((this.status===0||this.status>=400)&&!/rum|tealeaf|telemetry/i.test(u)){"
+    @"      add('XHR'+this.status,u.replace(/^https?:\\/\\/[^\\/]+/,''));"
+    @"    }"
+    @"  });"
+    @"  return oxs.apply(this,arguments);"
+    @"};"
+    @"var btn=null;"
+    @"function upd(){try{if(btn)btn.textContent='ERR('+logs.length+')';}catch(e){}}"
+    @"function mount(){try{"
+    @"  if(btn||!document.documentElement)return;"
+    @"  btn=document.createElement('button');"
+    @"  btn.type='button';btn.textContent='ERR('+logs.length+')';"
+    @"  btn.style.position='fixed';btn.style.left='8px';btn.style.bottom='90px';"
+    @"  btn.style.zIndex='2147483647';btn.style.background='#d93025';btn.style.color='#fff';"
+    @"  btn.style.border='none';btn.style.borderRadius='6px';btn.style.padding='6px 10px';"
+    @"  btn.style.fontSize='12px';btn.style.fontWeight='bold';"
+    @"  btn.onclick=function(){alert(logs.length?logs.join('\\n\\n'):'NO_ERRORS_CAPTURED');};"
+    @"  document.documentElement.appendChild(btn);"
+    @"}catch(e){}}"
+    @"if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',mount);}else{mount();}"
+    @"setTimeout(mount,1500);"
+    @"})();";
+
+static char kDebugScriptAddedKey;
+
+static void AttachDebugScriptIfNeeded(WKUserContentController *ucc) {
+    if (!ucc) return;
+    if (objc_getAssociatedObject(ucc, &kDebugScriptAddedKey)) return;
+    WKUserScript *dbgScript = [[WKUserScript alloc] initWithSource:kPayPalDebugJS
+                                                     injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                                  forMainFrameOnly:YES];
+    [ucc addUserScript:dbgScript];
+    objc_setAssociatedObject(ucc, &kDebugScriptAddedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static NSString *Patched165UA(NSString *ua) {
     if (!ua || ua.length == 0) {
         return kSafari165UA;
@@ -142,9 +208,13 @@ static NSURLRequest *AddSecFetchHeaders(NSURLRequest *request) {
 %hook WKWebView
 
 - (instancetype)initWithFrame:(CGRect)frame configuration:(WKWebViewConfiguration *)configuration {
+    if (configuration && configuration.userContentController) {
+        AttachDebugScriptIfNeeded(configuration.userContentController);
+    }
     WKWebView *wv = %orig;
     if (wv) {
         [wv setCustomUserAgent:kSafari165UA];
+        AttachDebugScriptIfNeeded(wv.configuration.userContentController);
     }
     return wv;
 }
