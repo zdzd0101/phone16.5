@@ -1,8 +1,8 @@
 Package: com.custom.safari165ua
 Name: Safari165UA
-Version: 1.2.0
+Version: 1.2.1
 Architecture: iphoneos-arm64e
-Description: Global iOS 16.5 UA, Sec-Fetch headers and modern JS API polyfills for Safari
+Description: Global iOS 16.5 UA, Sec-Fetch headers, modern JS API polyfills and auto error probe for Safari
 Maintainer: Custom
 Author: Custom
 Section: Tweaks
