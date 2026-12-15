@@ -1,0 +1,9 @@
+Package: com.custom.safari165ua
+Name: Safari165UA
+Version: 1.0.0
+Architecture: iphoneos-arm64e
+Description: Minimal global iOS 16.5 User-Agent patch for Safari
+Maintainer: Custom
+Author: Custom
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
