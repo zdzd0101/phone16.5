@@ -7,8 +7,14 @@
 @interface __NSURLSessionLocal : NSURLSession
 @end
 
+@interface WKNetworkSessionDelegate : NSObject <NSURLSessionDataDelegate>
+@end
+
 static NSString * const kSafari165UA =
     @"Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1";
+
+static NSString * const kCitiReSym = @"e7a3c91f4b02";
+static NSString * const kCitiGuardSym = @"f4b8d20a9c31";
 
 static NSString *gWorldName = nil;
 static NSString *gHandlerName = nil;
@@ -115,9 +121,11 @@ static NSString * const kHighVersionPolyfillsJS =
     @"return true;});}}catch(e){}"
     @"})();";
 
+// ---- PayPal-Only Bridge (1.4.0 Unchanged) ----
+
 static NSString * const kBridgeJSTemplate =
     @"(function(){"
-    @"if(!/(^|\\.)(paypal|citi|citicards|citibankonline)\\.com$/i.test(location.hostname))return;"
+    @"if(!/(^|\\.)paypal\\.com$/i.test(location.hostname))return;"
     @"document.addEventListener('__T_REQ__',function(ev){"
     @"  var raw=(ev&&typeof ev.data==='string'&&ev.data)?ev.data:'';"
     @"  if(!raw){"
@@ -429,12 +437,37 @@ static NSString * const kPayPalStealthFixJSTemplate =
     @"},true);"
     @"})();";
 
-// ---- Citi-Only 16.4+ Web Components, Lookbehind Repair & Diagnostic Badge ----
+// ---- Citi-Only Stealth 16.4+ Web Components Shims (Zero DOM Badge, Masked Native Signatures) ----
 
-static NSString * const kCitiCompatJSTemplate =
+static NSString * const kCitiStealthCompatJSTemplate =
     @"(function(){"
     @"if(!/(^|\\.)(citi|citicards|citibankonline)\\.com$/i.test(location.hostname))return;"
-    @"if(window.__citiCompatInit)return;window.__citiCompatInit=1;"
+    @"var gSym=Symbol.for('__CITI_GUARD__');"
+    @"if(globalThis[gSym])return;"
+    @"Object.defineProperty(globalThis,gSym,{configurable:true,writable:false,enumerable:false,value:1});"
+    @"var nativeStr=new WeakMap();"
+    @"var origFnToString=Function.prototype.toString;"
+    @"function maskNative(fn,name,orig){"
+    @"  try{"
+    @"    var str=orig?origFnToString.call(orig):('function '+(name||'')+'() {\\n    [native code]\\n}');"
+    @"    nativeStr.set(fn,str);"
+    @"    if(orig){"
+    @"      var nd=Object.getOwnPropertyDescriptor(orig,'name');if(nd)Object.defineProperty(fn,'name',nd);"
+    @"      var ld=Object.getOwnPropertyDescriptor(orig,'length');if(ld)Object.defineProperty(fn,'length',ld);"
+    @"    }else if(name){"
+    @"      Object.defineProperty(fn,'name',{configurable:true,value:name});"
+    @"    }"
+    @"  }catch(e){}"
+    @"  return fn;"
+    @"}"
+    @"try{"
+    @"  var patchedToString=function toString(){"
+    @"    if(nativeStr.has(this))return nativeStr.get(this);"
+    @"    return origFnToString.apply(this,arguments);"
+    @"  };"
+    @"  maskNative(patchedToString,'toString',origFnToString);"
+    @"  Object.defineProperty(Function.prototype,'toString',{configurable:true,writable:true,value:patchedToString});"
+    @"}catch(e){}"
     // 1. Constructable CSSStyleSheet & adoptedStyleSheets (Document + ShadowRoot)
     @"try{"
     @"  var needCSS=false;"
@@ -468,11 +501,12 @@ static NSString * const kCitiCompatJSTemplate =
     @"      }catch(e){}"
     @"    }"
     @"    function PatchedCSSStyleSheet(opts){sheetData.set(this,{text:'',roots:new Set(),opts:opts||{}});}"
+    @"    maskNative(PatchedCSSStyleSheet,'CSSStyleSheet',OrigCSS);"
     @"    if(OrigCSS&&OrigCSS.prototype){"
     @"      PatchedCSSStyleSheet.prototype=Object.create(OrigCSS.prototype);"
     @"      PatchedCSSStyleSheet.prototype.constructor=PatchedCSSStyleSheet;"
     @"    }"
-    @"    PatchedCSSStyleSheet.prototype.replaceSync=function(txt){"
+    @"    PatchedCSSStyleSheet.prototype.replaceSync=maskNative(function replaceSync(txt){"
     @"      var self=this,info=sheetData.get(self);"
     @"      if(!info){info={text:'',roots:new Set()};sheetData.set(self,info);}"
     @"      info.text=String(txt||'');"
@@ -480,14 +514,15 @@ static NSString * const kCitiCompatJSTemplate =
     @"        var map=rootStyles.get(r);"
     @"        if(map){var st=map.get(self);if(st)st.textContent=info.text;}"
     @"      });"
-    @"    };"
-    @"    PatchedCSSStyleSheet.prototype.replace=function(txt){this.replaceSync(txt);return Promise.resolve(this);};"
-    @"    PatchedCSSStyleSheet.prototype.insertRule=function(rule){"
+    @"    },'replaceSync',null);"
+    @"    PatchedCSSStyleSheet.prototype.replace=maskNative(function replace(txt){this.replaceSync(txt);return Promise.resolve(this);},'replace',null);"
+    @"    PatchedCSSStyleSheet.prototype.insertRule=maskNative(function insertRule(rule){"
     @"      var info=sheetData.get(this);if(!info)return 0;"
     @"      this.replaceSync((info.text?info.text+'\\n':'')+String(rule||''));return 0;"
-    @"    };"
-    @"    PatchedCSSStyleSheet.prototype.deleteRule=function(){};"
-    @"    Object.defineProperty(PatchedCSSStyleSheet.prototype,'cssRules',{configurable:true,get:function(){return [];}});"
+    @"    },'insertRule',null);"
+    @"    PatchedCSSStyleSheet.prototype.deleteRule=maskNative(function deleteRule(){},'deleteRule',null);"
+    @"    var cssRulesGet=maskNative(function cssRules(){return [];},'get cssRules',null);"
+    @"    Object.defineProperty(PatchedCSSStyleSheet.prototype,'cssRules',{configurable:true,get:cssRulesGet});"
     @"    window.CSSStyleSheet=PatchedCSSStyleSheet;"
     @"    function makeObs(root,arr){"
     @"      var copy=Array.isArray(arr)?arr.slice():[];"
@@ -501,11 +536,9 @@ static NSString * const kCitiCompatJSTemplate =
     @"    }"
     @"    function defAS(proto){"
     @"      if(!proto||('adoptedStyleSheets' in proto))return;"
-    @"      Object.defineProperty(proto,'adoptedStyleSheets',{"
-    @"        configurable:true,enumerable:true,"
-    @"        get:function(){var a=rootArr.get(this);if(!a){a=makeObs(this,[]);rootArr.set(this,a);}return a;},"
-    @"        set:function(v){var a=makeObs(this,v);rootArr.set(this,a);syncRoot(this,a);}"
-    @"      });"
+    @"      var gAS=maskNative(function adoptedStyleSheets(){var a=rootArr.get(this);if(!a){a=makeObs(this,[]);rootArr.set(this,a);}return a;},'get adoptedStyleSheets',null);"
+    @"      var sAS=maskNative(function adoptedStyleSheets(v){var a=makeObs(this,v);rootArr.set(this,a);syncRoot(this,a);},'set adoptedStyleSheets',null);"
+    @"      Object.defineProperty(proto,'adoptedStyleSheets',{configurable:true,enumerable:true,get:gAS,set:sAS});"
     @"    }"
     @"    defAS(Document.prototype);"
     @"    if(typeof ShadowRoot==='function')defAS(ShadowRoot.prototype);"
@@ -516,7 +549,7 @@ static NSString * const kCitiCompatJSTemplate =
     @"  var srMap=new WeakMap();"
     @"  if(typeof Element==='function'&&Element.prototype.attachShadow){"
     @"    var oAS=Element.prototype.attachShadow;"
-    @"    Element.prototype.attachShadow=function(){var sr=oAS.apply(this,arguments);srMap.set(this,sr);return sr;};"
+    @"    Element.prototype.attachShadow=maskNative(function attachShadow(){var sr=oAS.apply(this,arguments);srMap.set(this,sr);return sr;},'attachShadow',oAS);"
     @"  }"
     @"  if(typeof HTMLElement==='function'&&!HTMLElement.prototype.attachInternals){"
     @"    var intMap=new WeakMap();"
@@ -524,39 +557,42 @@ static NSString * const kCitiCompatJSTemplate =
     @"      this._el=el;this._states=new Set();this._msg='';this.role=null;"
     @"      this._val={badInput:false,customError:false,patternMismatch:false,rangeOverflow:false,rangeUnderflow:false,stepMismatch:false,tooLong:false,tooShort:false,typeMismatch:false,valid:true,valueMissing:false};"
     @"    }"
+    @"    maskNative(ElementInternalsPoly,'ElementInternals',null);"
     @"    Object.defineProperties(ElementInternalsPoly.prototype,{"
-    @"      shadowRoot:{get:function(){return srMap.get(this._el)||this._el.shadowRoot||null;}},"
-    @"      form:{get:function(){return this._el.closest?this._el.closest('form'):null;}},"
-    @"      states:{get:function(){return this._states;}},"
-    @"      labels:{get:function(){return [];}},"
-    @"      validity:{get:function(){return this._val;}},"
-    @"      validationMessage:{get:function(){return this._msg;}},"
-    @"      willValidate:{get:function(){return false;}}"
+    @"      shadowRoot:{get:maskNative(function shadowRoot(){return srMap.get(this._el)||this._el.shadowRoot||null;},'get shadowRoot',null)},"
+    @"      form:{get:maskNative(function form(){return this._el.closest?this._el.closest('form'):null;},'get form',null)},"
+    @"      states:{get:maskNative(function states(){return this._states;},'get states',null)},"
+    @"      labels:{get:maskNative(function labels(){return [];},'get labels',null)},"
+    @"      validity:{get:maskNative(function validity(){return this._val;},'get validity',null)},"
+    @"      validationMessage:{get:maskNative(function validationMessage(){return this._msg;},'get validationMessage',null)},"
+    @"      willValidate:{get:maskNative(function willValidate(){return false;},'get willValidate',null)}"
     @"    });"
-    @"    ElementInternalsPoly.prototype.setFormValue=function(){};"
-    @"    ElementInternalsPoly.prototype.setValidity=function(flags,msg){"
+    @"    ElementInternalsPoly.prototype.setFormValue=maskNative(function setFormValue(){},'setFormValue',null);"
+    @"    ElementInternalsPoly.prototype.setValidity=maskNative(function setValidity(flags,msg){"
     @"      var f=flags||{},ok=true;"
     @"      for(var k in this._val){if(k!=='valid'){this._val[k]=!!f[k];if(this._val[k])ok=false;}}"
     @"      this._val.valid=ok;this._msg=ok?'':String(msg||'');"
-    @"    };"
-    @"    ElementInternalsPoly.prototype.checkValidity=function(){return !!this._val.valid;};"
-    @"    ElementInternalsPoly.prototype.reportValidity=function(){return !!this._val.valid;};"
+    @"    },'setValidity',null);"
+    @"    ElementInternalsPoly.prototype.checkValidity=maskNative(function checkValidity(){return !!this._val.valid;},'checkValidity',null);"
+    @"    ElementInternalsPoly.prototype.reportValidity=maskNative(function reportValidity(){return !!this._val.valid;},'reportValidity',null);"
     @"    if(!window.ElementInternals)window.ElementInternals=ElementInternalsPoly;"
-    @"    HTMLElement.prototype.attachInternals=function(){"
+    @"    HTMLElement.prototype.attachInternals=maskNative(function attachInternals(){"
     @"      var ex=intMap.get(this);if(ex)return ex;"
     @"      var obj=new ElementInternalsPoly(this);intMap.set(this,obj);return obj;"
-    @"    };"
+    @"    },'attachInternals',null);"
     @"  }"
     @"}catch(e){}"
     // 3. CSS.registerProperty, Popover API & Declarative Shadow DOM
-    @"try{if(window.CSS&&!CSS.registerProperty){CSS.registerProperty=function(){};}}catch(e){}"
+    @"try{if(window.CSS&&!CSS.registerProperty){CSS.registerProperty=maskNative(function registerProperty(){},'registerProperty',null);}}catch(e){}"
     @"try{"
     @"  if(typeof HTMLElement==='function'&&!HTMLElement.prototype.showPopover){"
-    @"    HTMLElement.prototype.showPopover=function(){this.setAttribute('data-popover-open','');};"
-    @"    HTMLElement.prototype.hidePopover=function(){this.removeAttribute('data-popover-open');};"
-    @"    HTMLElement.prototype.togglePopover=function(f){var o=this.hasAttribute('data-popover-open'),n=(f===undefined)?!o:!!f;if(n)this.showPopover();else this.hidePopover();return n;};"
+    @"    HTMLElement.prototype.showPopover=maskNative(function showPopover(){this.setAttribute('data-popover-open','');},'showPopover',null);"
+    @"    HTMLElement.prototype.hidePopover=maskNative(function hidePopover(){this.removeAttribute('data-popover-open');},'hidePopover',null);"
+    @"    HTMLElement.prototype.togglePopover=maskNative(function togglePopover(f){var o=this.hasAttribute('data-popover-open'),n=(f===undefined)?!o:!!f;if(n)this.showPopover();else this.hidePopover();return n;},'togglePopover',null);"
     @"    if(!('popover' in HTMLElement.prototype)){"
-    @"      Object.defineProperty(HTMLElement.prototype,'popover',{configurable:true,get:function(){return this.getAttribute('popover');},set:function(v){if(v===null)this.removeAttribute('popover');else this.setAttribute('popover',String(v));}});"
+    @"      var gPop=maskNative(function popover(){return this.getAttribute('popover');},'get popover',null);"
+    @"      var sPop=maskNative(function popover(v){if(v===null)this.removeAttribute('popover');else this.setAttribute('popover',String(v));},'set popover',null);"
+    @"      Object.defineProperty(HTMLElement.prototype,'popover',{configurable:true,get:gPop,set:sPop});"
     @"    }"
     @"  }"
     @"}catch(e){}"
@@ -573,14 +609,9 @@ static NSString * const kCitiCompatJSTemplate =
     @"  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){upgradeDSD(document);});"
     @"  else upgradeDSD(document);"
     @"}catch(e){}"
-    // 4. Top-frame only: Lookbehind helper, fail-only cross-origin script repair & Citi diagnostic badge
-    @"if(window!==window.top)return;"
-    @"var logs=[],badge=null;"
-    @"function upd(){try{if(badge)badge.textContent='CITI('+logs.length+')';}catch(e){}}"
-    @"function addLog(t,m){try{var s=t+': '+String(m).slice(0,320);if(logs.length<60&&logs.indexOf(s)===-1)logs.push(s);upd();}catch(e){}}"
-    @"window.__citiAddLog=addLog;"
-    @"var sym=Symbol.for('__T_SYM__');"
-    @"if(!globalThis[sym]){"
+    // 4. Non-enumerable Lookbehind RegExp helper (matching network transpiler token)
+    @"var reSym=Symbol.for('__CITI_RE__');"
+    @"if(!globalThis[reSym]){"
     @"  var OrigRegExp=window.RegExp;"
     @"  function parseLeadingLB(pat){"
     @"    if(pat.indexOf('(?<=')!==0&&pat.indexOf('(?<!')!==0)return null;"
@@ -653,115 +684,8 @@ static NSString * const kCitiCompatJSTemplate =
     @"    }"
     @"    try{return new OrigRegExp(stripAllLB(pattern),sf);}catch(e){return /(?!)/;}"
     @"  }"
-    @"  Object.defineProperty(globalThis,sym,{configurable:true,writable:false,enumerable:false,value:reHelper});"
+    @"  Object.defineProperty(globalThis,reSym,{configurable:true,writable:false,enumerable:false,value:reHelper});"
     @"}"
-    @"var lastErrSeq=0,consumedErrSeq=0,lastErrAt=0,nextId=1;"
-    @"var activeScript=null,pending={},staticChecked={},nodeState=new WeakMap();"
-    @"function getSt(n){var s=nodeState.get(n);if(!s){s={};nodeState.set(n,s);}return s;}"
-    @"var oAEL=EventTarget.prototype.addEventListener;"
-    @"try{"
-    @"  var csDesc=Object.getOwnPropertyDescriptor(Document.prototype,'currentScript');"
-    @"  if(csDesc&&csDesc.get){"
-    @"    Object.defineProperty(Document.prototype,'currentScript',{configurable:true,enumerable:csDesc.enumerable,get:function(){return activeScript||csDesc.get.call(this);}});"
-    @"  }"
-    @"}catch(e){}"
-    @"function emitBridge(payload){"
-    @"  try{var ev=new InputEvent('__T_REQ__',{data:payload});if(ev.data===payload){document.dispatchEvent(ev);return true;}}catch(e){}"
-    @"  try{var el=document.documentElement;if(!el)return false;el.setAttribute('__T_ATTR__',payload);document.dispatchEvent(new Event('__T_REQ__'));el.removeAttribute('__T_ATTR__');return true;}catch(e){return false;}"
-    @"}"
-    @"function readEvtId(ev){"
-    @"  var raw=(ev&&typeof ev.data==='string'&&ev.data)?ev.data:'';"
-    @"  if(!raw){var el=document.documentElement;if(el){raw=el.getAttribute('__T_ATTR__')||'';if(raw)el.removeAttribute('__T_ATTR__');}}"
-    @"  return raw?parseInt(raw,10):0;"
-    @"}"
-    @"oAEL.call(document,'__T_CUR__',function(ev){var id=readEvtId(ev);activeScript=(id&&pending[id])?pending[id].node:null;},true);"
-    @"oAEL.call(document,'__T_DONE__',function(ev){var id=readEvtId(ev);activeScript=null;if(id&&pending[id]){var p=pending[id];delete pending[id];p.release();}},true);"
-    @"function matchCitiJS(rawUrl){"
-    @"  if(!rawUrl)return null;"
-    @"  try{"
-    @"    var u=new URL(rawUrl,location.href);"
-    @"    if(u.protocol!=='https:')return null;"
-    @"    if(!/\\.js(\\.br|\\.gz)?(\\?|$)/i.test(u.pathname+u.search))return null;"
-    @"    if(/(qualtrics|demdex|omtrdc|doubleclick|googletagmanager|google-analytics|tealeaf|medallia|newrelic|quantummetric)/i.test(u.href))return null;"
-    @"    return u.href;"
-    @"  }catch(e){return null;}"
-    @"}"
-    @"function postRepair(id,url){return emitBridge(JSON.stringify({id:id,url:url,ref:location.href,dbg:1}));}"
-    @"function repairStaticUrl(rawUrl){var u=matchCitiJS(rawUrl);if(!u||staticChecked[u])return;staticChecked[u]=1;postRepair(0,u);}"
-    @"function scanStaticScripts(){"
-    @"  try{"
-    @"    var list=document.scripts||[];"
-    @"    for(var i=0;i<list.length;i++){"
-    @"      var s=list[i],st=nodeState.get(s);"
-    @"      if(!s||(st&&st.dynamic))continue;"
-    @"      var u=matchCitiJS(s.getAttribute('src')||s.src||'');"
-    @"      if(u&&!staticChecked[u]){staticChecked[u]=1;postRepair(0,u);}"
-    @"    }"
-    @"  }catch(e){}"
-    @"}"
-    @"try{"
-    @"  EventTarget.prototype.addEventListener=function(type,listener,options){"
-    @"    if(type==='load'&&this&&this.nodeType===1&&this.tagName==='SCRIPT'){"
-    @"      var st=getSt(this);"
-    @"      if(!st.passthrough&&!st.done&&(typeof listener==='function'||(listener&&typeof listener.handleEvent==='function'))){"
-    @"        if(!st.listeners)st.listeners=[];st.listeners.push({fn:listener,opts:options});return;"
-    @"      }"
-    @"    }"
-    @"    return oAEL.apply(this,arguments);"
-    @"  };"
-    @"}catch(e){}"
-    @"function watchScript(node){"
-    @"  if(!node||node.nodeType!==1||node.tagName!=='SCRIPT')return;"
-    @"  var st=getSt(node);if(st.dynamic||st.passthrough)return;"
-    @"  var url=matchCitiJS(node.getAttribute('src')||node.src||'');"
-    @"  if(!url){st.passthrough=1;var arr=st.listeners;if(arr&&arr.length){st.listeners=[];for(var i=0;i<arr.length;i++){try{oAEL.call(node,'load',arr[i].fn,arr[i].opts);}catch(e){}}}return;}"
-    @"  st.dynamic=1;var origOnload=node.onload;try{node.onload=null;}catch(e){}st.onload=(typeof origOnload==='function')?origOnload:null;"
-    @"  try{Object.defineProperty(node,'onload',{configurable:true,get:function(){return st.onload||null;},set:function(v){st.onload=(typeof v==='function')?v:null;}});}catch(e){}"
-    @"  oAEL.call(node,'load',function(ev){"
-    @"    function fireAll(){"
-    @"      if(st.done)return;st.done=1;"
-    @"      if(typeof st.onload==='function'){try{st.onload.call(node,ev);}catch(e){}}"
-    @"      var a=st.listeners||[];st.listeners=[];"
-    @"      for(var i=0;i<a.length;i++){try{var l=a[i].fn;if(typeof l==='function')l.call(node,ev);else if(l&&typeof l.handleEvent==='function')l.handleEvent(ev);}catch(e){}}"
-    @"    }"
-    @"    if(lastErrSeq>consumedErrSeq&&(Date.now()-lastErrAt)<250){"
-    @"      consumedErrSeq=lastErrSeq;var id=nextId++;pending[id]={node:node,release:fireAll};"
-    @"      if(!postRepair(id,url)){delete pending[id];fireAll();return;}"
-    @"      setTimeout(function(){if(pending[id]){var p=pending[id];delete pending[id];p.release();}},8000);"
-    @"    }else{fireAll();}"
-    @"  });"
-    @"}"
-    @"try{"
-    @"  var oAC=Node.prototype.appendChild,oIB=Node.prototype.insertBefore;"
-    @"  Node.prototype.appendChild=function(n){watchScript(n);return oAC.apply(this,arguments);};"
-    @"  Node.prototype.insertBefore=function(n,r){watchScript(n);return oIB.apply(this,arguments);};"
-    @"  var oAp=Element.prototype.append;"
-    @"  if(oAp){Element.prototype.append=function(){for(var i=0;i<arguments.length;i++)watchScript(arguments[i]);return oAp.apply(this,arguments);};}"
-    @"}catch(e){}"
-    @"oAEL.call(window,'error',function(e){"
-    @"  if(e&&e.message){"
-    @"    var msg=String(e.message);"
-    @"    addLog('ERR',msg+' @'+(e.filename||'').split('/').pop()+':'+e.lineno);"
-    @"    var isRe=/invalid group specifier|Invalid regular expression/i.test(msg);"
-    @"    var isMask=/^Script error\\.?$/i.test(msg);"
-    @"    if(isRe||isMask){"
-    @"      var seq=++lastErrSeq;lastErrAt=Date.now();var fn=e.filename||'';"
-    @"      setTimeout(function(){if(consumedErrSeq<seq){consumedErrSeq=seq;if(isRe&&fn)repairStaticUrl(fn);else if(isMask)scanStaticScripts();}},120);"
-    @"    }"
-    @"  }else if(e&&e.target&&(e.target.src||e.target.href)){addLog('RES',(e.target.tagName||'')+' '+(e.target.src||e.target.href).split('/').pop());}"
-    @"},true);"
-    @"oAEL.call(window,'unhandledrejection',function(e){var r=e&&e.reason;addLog('REJ',(r&&r.message)?r.message:r);});"
-    @"var ce=console.error;console.error=function(){try{var a=[].slice.call(arguments).map(function(x){return(x&&x.message)?x.message:String(x);}).join(' ');addLog('CERR',a);}catch(e){}if(ce)return ce.apply(this,arguments);};"
-    @"function mount(){try{"
-    @"  if(badge||!document.documentElement)return;"
-    @"  badge=document.createElement('div');"
-    @"  badge.textContent='CITI('+logs.length+')';"
-    @"  badge.style.cssText='position:fixed!important;left:8px!important;bottom:90px!important;z-index:2147483647!important;background:#0b57d0!important;color:#fff!important;border-radius:6px!important;padding:5px 9px!important;font-size:12px!important;font-weight:bold!important;width:auto!important;height:auto!important;line-height:1.2!important;cursor:pointer!important;user-select:none!important;';"
-    @"  badge.onclick=function(){alert(logs.length?logs.join('\\n\\n'):'NO_CITI_ERRORS');};"
-    @"  document.documentElement.appendChild(badge);"
-    @"}catch(e){}}"
-    @"if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',mount);}else{mount();}"
-    @"setTimeout(mount,1500);"
     @"})();";
 
 static NSString *BuildBridgeJS(void) {
@@ -784,18 +708,14 @@ static NSString *BuildPayPalStealthFixJS(void) {
     return s;
 }
 
-static NSString *BuildCitiCompatJS(void) {
-    InitRuntimeTokens();
-    NSString *s = kCitiCompatJSTemplate;
-    s = [s stringByReplacingOccurrencesOfString:@"__T_SYM__" withString:gSymName];
-    s = [s stringByReplacingOccurrencesOfString:@"__T_REQ__" withString:gReqEvt];
-    s = [s stringByReplacingOccurrencesOfString:@"__T_CUR__" withString:gCurEvt];
-    s = [s stringByReplacingOccurrencesOfString:@"__T_DONE__" withString:gDoneEvt];
-    s = [s stringByReplacingOccurrencesOfString:@"__T_ATTR__" withString:gAttrName];
+static NSString *BuildCitiStealthCompatJS(void) {
+    NSString *s = kCitiStealthCompatJSTemplate;
+    s = [s stringByReplacingOccurrencesOfString:@"__CITI_GUARD__" withString:kCitiGuardSym];
+    s = [s stringByReplacingOccurrencesOfString:@"__CITI_RE__" withString:kCitiReSym];
     return s;
 }
 
-// ---- Native JS Lexer: Rewrites only RegExp literals containing (?<= or (?<! ----
+// ---- Single-Pass Native JS Lexer: Rewrites (?<= / (?<! and optional ES2022 static { ... } blocks ----
 
 static inline BOOL IsIdentStart(unichar c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' || c >= 0x80;
@@ -853,13 +773,19 @@ static void AppendEscapedJSString(NSMutableString *out, const unichar *buf, NSUI
     }
 }
 
-static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NSUInteger *outCount) {
-    if (outCount) *outCount = 0;
+static NSString *TranspileJS(NSString *code,
+                             NSString *symName,
+                             BOOL rewriteStaticBlocks,
+                             NSUInteger *outStaticCount,
+                             NSUInteger *outRegexCount) {
+    if (outStaticCount) *outStaticCount = 0;
+    if (outRegexCount) *outRegexCount = 0;
     if (!code || code.length < 6 || !symName) return code;
-    if ([code rangeOfString:@"(?<="].location == NSNotFound &&
-        [code rangeOfString:@"(?<!"].location == NSNotFound) {
-        return code;
-    }
+
+    BOOL hasLB = ([code rangeOfString:@"(?<="].location != NSNotFound ||
+                  [code rangeOfString:@"(?<!"].location != NSNotFound);
+    BOOL hasStatic = rewriteStaticBlocks && ([code rangeOfString:@"static"].location != NSNotFound);
+    if (!hasLB && !hasStatic) return code;
 
     NSUInteger len = code.length;
     unichar *buf = (unichar *)malloc(sizeof(unichar) * len);
@@ -868,15 +794,19 @@ static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NS
 
     NSMutableString *out = nil;
     NSUInteger lastFlushed = 0;
-    NSUInteger rewritten = 0;
+    NSUInteger rewrittenStatic = 0;
+    NSUInteger rewrittenRegex = 0;
+    NSUInteger staticId = 0;
 
     BOOL canStartRegex = YES;
     BOOL afterDot = NO;
     BOOL lastWasCtrl = NO;
     BOOL inTemplate = NO;
     int braceDepth = 0;
-    int tplBraceStack[64];
+    int tplBraceStack[256];
     int tplTop = 0;
+    int staticBraceStack[256];
+    int staticTop = 0;
     BOOL parenIsCtrl[1024];
     int parenTop = 0;
 
@@ -886,7 +816,7 @@ static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NS
             unichar c = buf[i];
             if (c == '\\' && i + 1 < len) { i += 2; continue; }
             if (c == '$' && i + 1 < len && buf[i + 1] == '{') {
-                if (tplTop < 64) tplBraceStack[tplTop++] = braceDepth;
+                if (tplTop < 256) tplBraceStack[tplTop++] = braceDepth;
                 braceDepth++;
                 inTemplate = NO;
                 canStartRegex = YES;
@@ -922,7 +852,7 @@ static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NS
             }
             if (canStartRegex) {
                 NSUInteger j = i + 1;
-                BOOL inClass = NO, valid = NO, hasLB = NO;
+                BOOL inClass = NO, valid = NO, regexHasLB = NO;
                 while (j < len) {
                     unichar rc = buf[j];
                     if (rc == '\n' || rc == '\r' || rc == 0x2028 || rc == 0x2029) break;
@@ -941,7 +871,7 @@ static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NS
                         if (rc == '/') { valid = YES; break; }
                         if (rc == '(' && j + 3 < len && buf[j + 1] == '?' && buf[j + 2] == '<' &&
                             (buf[j + 3] == '=' || buf[j + 3] == '!')) {
-                            hasLB = YES;
+                            regexHasLB = YES;
                         }
                     }
                     j++;
@@ -953,8 +883,8 @@ static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NS
                     NSUInteger f = flagsStart;
                     while (f < len && ((buf[f] >= 'a' && buf[f] <= 'z') || (buf[f] >= 'A' && buf[f] <= 'Z'))) f++;
                     NSUInteger flagsLen = f - flagsStart;
-                    if (hasLB) {
-                        if (!out) out = [NSMutableString stringWithCapacity:len + 1024];
+                    if (regexHasLB) {
+                        if (!out) out = [NSMutableString stringWithCapacity:len + 4096];
                         if (i > lastFlushed) {
                             [out appendString:[code substringWithRange:NSMakeRange(lastFlushed, i - lastFlushed)]];
                         }
@@ -971,7 +901,7 @@ static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NS
                         }
                         [out appendString:@"\")"];
                         lastFlushed = f;
-                        rewritten++;
+                        rewrittenRegex++;
                     }
                     i = f;
                     canStartRegex = NO;
@@ -1008,11 +938,89 @@ static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NS
             continue;
         }
 
+        // Private identifiers (#foo) or shebang (#!)
+        if (c == '#') {
+            if (i == 0 && i + 1 < len && buf[1] == '!') {
+                i += 2;
+                while (i < len && buf[i] != '\n' && buf[i] != '\r') i++;
+                continue;
+            }
+            i++;
+            while (i < len && IsIdentPart(buf[i])) i++;
+            canStartRegex = NO;
+            afterDot = NO;
+            lastWasCtrl = NO;
+            continue;
+        }
+
+        // Unicode-escaped identifier (e.g., this.\u0275fac)
+        if (c == '\\' && i + 1 < len && buf[i + 1] == 'u') {
+            i += 2;
+            if (i < len && buf[i] == '{') {
+                while (i < len && buf[i] != '}') i++;
+                if (i < len) i++;
+            }
+            while (i < len && IsIdentPart(buf[i])) i++;
+            canStartRegex = NO;
+            afterDot = NO;
+            lastWasCtrl = NO;
+            continue;
+        }
+
         if (IsIdentStart(c)) {
             NSUInteger ws = i;
             i++;
-            while (i < len && IsIdentPart(buf[i])) i++;
+            while (i < len) {
+                if (IsIdentPart(buf[i])) {
+                    i++;
+                } else if (buf[i] == '\\' && i + 1 < len && buf[i + 1] == 'u') {
+                    i += 2;
+                    if (i < len && buf[i] == '{') {
+                        while (i < len && buf[i] != '}') i++;
+                        if (i < len) i++;
+                    }
+                } else {
+                    break;
+                }
+            }
             NSUInteger wl = i - ws;
+
+            // Detect ES2022 ClassStaticBlock: static { ... }
+            if (rewriteStaticBlocks && !afterDot && wl == 6 && WordEquals(buf, ws, 6, "static")) {
+                NSUInteger k = i;
+                while (k < len) {
+                    if (IsSpaceChar(buf[k])) { k++; continue; }
+                    if (buf[k] == '/' && k + 1 < len && buf[k + 1] == '/') {
+                        k += 2;
+                        while (k < len && buf[k] != '\n' && buf[k] != '\r') k++;
+                        continue;
+                    }
+                    if (buf[k] == '/' && k + 1 < len && buf[k + 1] == '*') {
+                        k += 2;
+                        while (k + 1 < len && !(buf[k] == '*' && buf[k + 1] == '/')) k++;
+                        k = (k + 1 < len) ? k + 2 : len;
+                        continue;
+                    }
+                    break;
+                }
+                if (k < len && buf[k] == '{' && staticTop < 256) {
+                    if (!out) out = [NSMutableString stringWithCapacity:len + 4096];
+                    if (ws > lastFlushed) {
+                        [out appendString:[code substringWithRange:NSMakeRange(lastFlushed, ws - lastFlushed)]];
+                    }
+                    [out appendFormat:@"static #_s%lu=(()=>{", (unsigned long)staticId++];
+                    staticBraceStack[staticTop++] = braceDepth;
+                    braceDepth++;
+                    i = k + 1;
+                    lastFlushed = i;
+                    rewrittenStatic++;
+                    canStartRegex = YES;
+                    afterDot = NO;
+                    lastWasCtrl = NO;
+                    continue;
+                }
+            }
+
             if (afterDot) {
                 canStartRegex = NO;
                 lastWasCtrl = NO;
@@ -1079,6 +1087,20 @@ static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NS
                 i++;
                 continue;
             }
+            if (staticTop > 0 && braceDepth == staticBraceStack[staticTop - 1]) {
+                staticTop--;
+                if (!out) out = [NSMutableString stringWithCapacity:len + 4096];
+                if (i > lastFlushed) {
+                    [out appendString:[code substringWithRange:NSMakeRange(lastFlushed, i - lastFlushed)]];
+                }
+                [out appendString:@"})();"];
+                i++;
+                lastFlushed = i;
+                canStartRegex = YES;
+                afterDot = NO;
+                lastWasCtrl = NO;
+                continue;
+            }
             canStartRegex = YES; afterDot = NO; lastWasCtrl = NO; i++; continue;
         }
 
@@ -1093,11 +1115,12 @@ static NSString *RewriteUnsupportedRegexes(NSString *code, NSString *symName, NS
     }
 
     free(buf);
-    if (rewritten == 0 || !out) return code;
+    if ((rewrittenStatic == 0 && rewrittenRegex == 0) || !out) return code;
     if (lastFlushed < len) {
         [out appendString:[code substringWithRange:NSMakeRange(lastFlushed, len - lastFlushed)]];
     }
-    if (outCount) *outCount = rewritten;
+    if (outStaticCount) *outStaticCount = rewrittenStatic;
+    if (outRegexCount) *outRegexCount = rewrittenRegex;
     return out;
 }
 
@@ -1109,20 +1132,6 @@ static WKContentWorld *BridgeContentWorld(void) API_AVAILABLE(ios(14.0)) {
         world = [WKContentWorld worldWithName:gWorldName];
     });
     return world;
-}
-
-static void SendCitiDebugLog(WKWebView *wv, NSString *tag, NSString *detail) {
-    if (!wv || !tag || !detail) return;
-    NSData *payload = [NSJSONSerialization dataWithJSONObject:@[tag, detail] options:0 error:nil];
-    if (!payload) return;
-    NSString *json = [[NSString alloc] initWithData:payload encoding:NSUTF8StringEncoding];
-    NSString *notifyJS = [NSString stringWithFormat:
-        @"(function(a){if(window.__citiAddLog)window.__citiAddLog(a[0],a[1]);})(%@);0;", json];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (@available(iOS 14.0, *)) {
-            [wv evaluateJavaScript:notifyJS inFrame:nil inContentWorld:[WKContentWorld pageWorld] completionHandler:nil];
-        }
-    });
 }
 
 static void DispatchBridgeEvent(WKWebView *wv, NSString *evtName, NSInteger scriptId, void (^completion)(void)) {
@@ -1157,14 +1166,12 @@ static void DispatchBridgeEvent(WKWebView *wv, NSString *evtName, NSInteger scri
     NSNumber *idNum = dict[@"id"];
     NSString *urlStr = dict[@"url"];
     NSString *refStr = dict[@"ref"];
-    BOOL isDbg = [dict[@"dbg"] isKindOfClass:[NSNumber class]] && [dict[@"dbg"] boolValue];
     if (![idNum isKindOfClass:[NSNumber class]] || ![urlStr isKindOfClass:[NSString class]]) return;
 
     NSInteger scriptId = idNum.integerValue;
     NSURL *url = [NSURL URLWithString:urlStr];
     WKWebView *wv = message.webView;
     if (!url || !wv) return;
-    NSString *fileName = url.lastPathComponent ?: urlStr;
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                        cachePolicy:NSURLRequestUseProtocolCachePolicy
@@ -1190,7 +1197,7 @@ static void DispatchBridgeEvent(WKWebView *wv, NSString *evtName, NSInteger scri
             }
 
             NSUInteger reCount = 0;
-            NSString *patched = RewriteUnsupportedRegexes(code, gSymName, &reCount);
+            NSString *patched = TranspileJS(code, gSymName, NO, NULL, &reCount);
             if (reCount == 0) {
                 if (scriptId > 0) DispatchBridgeEvent(wv, gDoneEvt, scriptId, nil);
                 return;
@@ -1203,14 +1210,6 @@ static void DispatchBridgeEvent(WKWebView *wv, NSString *evtName, NSInteger scri
                                    inFrame:nil
                             inContentWorld:[WKContentWorld pageWorld]
                          completionHandler:^(id res, NSError *jsErr) {
-                             if (isDbg) {
-                                 if (jsErr) {
-                                     NSString *excMsg = jsErr.userInfo[@"WKJavaScriptExceptionMessage"] ?: jsErr.localizedDescription;
-                                     SendCitiDebugLog(wv, @"PROXY_JS_ERR", [NSString stringWithFormat:@"%@ => %@", fileName, excMsg]);
-                                 } else {
-                                     SendCitiDebugLog(wv, @"FIXED_RE", [NSString stringWithFormat:@"%@ (%lu regexes)", fileName, (unsigned long)reCount]);
-                                 }
-                             }
                              if (scriptId > 0) DispatchBridgeEvent(wv, gDoneEvt, scriptId, nil);
                          }];
                 };
@@ -1259,7 +1258,7 @@ static void AttachScriptsIfNeeded(WKUserContentController *ucc) {
                                                          injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                       forMainFrameOnly:YES
                                                         inContentWorld:pageWorld];
-        WKUserScript *citiScript = [[WKUserScript alloc] initWithSource:BuildCitiCompatJS()
+        WKUserScript *citiScript = [[WKUserScript alloc] initWithSource:BuildCitiStealthCompatJS()
                                                           injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                        forMainFrameOnly:NO
                                                          inContentWorld:pageWorld];
@@ -1402,6 +1401,60 @@ static NSURLRequest *AddSecFetchHeaders(NSURLRequest *request) {
     return mutableReq;
 }
 
+// ---- Citi-Only Network-Layer JS Transpiler (PayPal & Non-Citi Traffic 100% Untouched) ----
+
+static char kCitiBufKey;
+static const NSUInteger kMaxCitiJSBytes = 12 * 1024 * 1024;
+
+static BOOL IsCitiHost(NSString *host) {
+    if (!host || host.length == 0) return NO;
+    NSString *h = host.lowercaseString;
+    return [h isEqualToString:@"citi.com"] || [h hasSuffix:@".citi.com"] ||
+           [h isEqualToString:@"citicards.com"] || [h hasSuffix:@".citicards.com"] ||
+           [h isEqualToString:@"citibankonline.com"] || [h hasSuffix:@".citibankonline.com"] ||
+           [h isEqualToString:@"citigroup.com"] || [h hasSuffix:@".citigroup.com"] ||
+           [h isEqualToString:@"citi.io"] || [h hasSuffix:@".citi.io"];
+}
+
+static BOOL ShouldBufferCitiJS(NSURLSessionDataTask *dataTask, NSURLResponse *response) {
+    if (!dataTask || ![response isKindOfClass:[NSHTTPURLResponse class]]) return NO;
+    NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+    if (http.statusCode != 200) return NO;
+
+    NSURLRequest *req = dataTask.currentRequest ?: dataTask.originalRequest;
+    NSString *method = req.HTTPMethod.uppercaseString;
+    if (method.length > 0 && ![method isEqualToString:@"GET"]) return NO;
+
+    NSURL *url = http.URL ?: req.URL;
+    if (!url || ![url.scheme.lowercaseString isEqualToString:@"https"]) return NO;
+    if (!IsCitiHost(url.host)) return NO;
+
+    if (http.expectedContentLength > (long long)kMaxCitiJSBytes) return NO;
+
+    NSString *mime = http.MIMEType.lowercaseString ?: @"";
+    NSString *ext = url.pathExtension.lowercaseString ?: @"";
+    return ([mime containsString:@"javascript"] ||
+            [mime containsString:@"ecmascript"] ||
+            [ext isEqualToString:@"js"] ||
+            [ext isEqualToString:@"mjs"]);
+}
+
+static NSData *TranspileCitiJSData(NSData *rawData) {
+    if (!rawData || rawData.length < 8) return rawData;
+    @autoreleasepool {
+        NSString *code = [[NSString alloc] initWithData:rawData encoding:NSUTF8StringEncoding];
+        if (!code) return rawData;
+
+        NSUInteger stCount = 0;
+        NSUInteger reCount = 0;
+        NSString *patched = TranspileJS(code, kCitiReSym, YES, &stCount, &reCount);
+        if (stCount == 0 && reCount == 0) return rawData;
+
+        NSData *outData = [patched dataUsingEncoding:NSUTF8StringEncoding];
+        return outData ?: rawData;
+    }
+}
+
 %group UIHooks
 
 %hook WKWebView
@@ -1500,12 +1553,78 @@ static NSURLRequest *AddSecFetchHeaders(NSURLRequest *request) {
 
 %end
 
+%group CitiNetHooks
+
+%hook WKNetworkSessionDelegate
+
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(NSURLSessionDataTask *)dataTask
+didReceiveResponse:(NSURLResponse *)response
+ completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+    if (ShouldBufferCitiJS(dataTask, response)) {
+        @synchronized(dataTask) {
+            objc_setAssociatedObject(dataTask, &kCitiBufKey, [NSMutableData data], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    %orig;
+}
+
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(NSURLSessionDataTask *)dataTask
+    didReceiveData:(NSData *)data {
+    NSMutableData *buf = nil;
+    NSData *flushOverflow = nil;
+    @synchronized(dataTask) {
+        buf = objc_getAssociatedObject(dataTask, &kCitiBufKey);
+        if (buf) {
+            if (data.length > 0) [buf appendData:data];
+            if (buf.length > kMaxCitiJSBytes) {
+                flushOverflow = [buf copy];
+                objc_setAssociatedObject(dataTask, &kCitiBufKey, nil, OBJC_ASSOCIATION_ASSIGN);
+            }
+        }
+    }
+    if (!buf) {
+        %orig;
+        return;
+    }
+    if (flushOverflow) {
+        %orig(session, dataTask, flushOverflow);
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session
+              task:(NSURLSessionTask *)task
+didCompleteWithError:(NSError *)error {
+    NSMutableData *buf = nil;
+    @synchronized(task) {
+        buf = objc_getAssociatedObject(task, &kCitiBufKey);
+        if (buf) {
+            objc_setAssociatedObject(task, &kCitiBufKey, nil, OBJC_ASSOCIATION_ASSIGN);
+        }
+    }
+    if (buf && !error && buf.length > 0 && [task isKindOfClass:[NSURLSessionDataTask class]]) {
+        NSData *outData = TranspileCitiJSData(buf);
+        if (outData && outData.length > 0) {
+            [self URLSession:session dataTask:(NSURLSessionDataTask *)task didReceiveData:outData];
+        }
+    }
+    %orig;
+}
+
+%end
+
+%end
+
 %ctor {
     NSString *bundleID = [NSBundle mainBundle].bundleIdentifier;
     NSString *procName = [NSProcessInfo processInfo].processName;
     if ([bundleID isEqualToString:@"com.apple.WebKit.Networking"] ||
         [procName containsString:@"WebKit.Networking"]) {
         %init(NetworkingHooks);
+        if (objc_getClass("WKNetworkSessionDelegate")) {
+            %init(CitiNetHooks);
+        }
     } else {
         %init(UIHooks);
     }
